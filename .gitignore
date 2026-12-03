@@ -38,3 +38,7 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
+
+# Browser session signing secret and local verification artifacts
+data/.session-secret
+artifacts/

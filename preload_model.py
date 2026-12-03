@@ -1,20 +1,10 @@
-"""
-Pre-download the HuggingFace model during Docker build.
-This script is run at build time so the model is baked into the image
-and doesn't need to be downloaded at runtime on Render.
-"""
+"""Download pinned model artifacts without loading 1.26 GB of weights into RAM."""
+from huggingface_hub import snapshot_download
+from detect import HF_CACHE_DIR, MODEL_REVISION, PRIMARY_MODEL
 
-import os
-
-MODEL_NAME = "garystafford/wav2vec2-deepfake-voice-detector"
-# Store model in /app/models so it's in the image layer
-CACHE_DIR  = os.environ.get("HF_HOME", "/app/models")
-
-print(f"Pre-downloading {MODEL_NAME} → {CACHE_DIR}")
-
-from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
-
-AutoFeatureExtractor.from_pretrained(MODEL_NAME, cache_dir=CACHE_DIR)
-AutoModelForAudioClassification.from_pretrained(MODEL_NAME, cache_dir=CACHE_DIR)
-
-print("Model download complete.")
+if __name__ == '__main__':
+    snapshot_download(
+        PRIMARY_MODEL, revision=MODEL_REVISION, cache_dir=HF_CACHE_DIR,
+        allow_patterns=['config.json', 'preprocessor_config.json', 'model.safetensors'],
+    )
+    print(f'Model cached: {PRIMARY_MODEL}@{MODEL_REVISION}')

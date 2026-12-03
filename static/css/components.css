@@ -508,3 +508,9 @@ code {
   .btn-black, .btn-outline { width: 100%; justify-content: center; }
   .stats-grid-2x2 { grid-template-columns: 1fr 1fr; }
 }
+
+/* Long model IDs and filenames must wrap on narrow screens. */
+.result-meta-val { overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 3px; }
+
+.analysis-error { padding: 12px 16px; border: 1px solid var(--red-border); border-radius: 8px; background: var(--red-bg); color: var(--red-text); overflow-wrap: anywhere; }

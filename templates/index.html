@@ -2,17 +2,15 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Voice Detector — Every Voice Has a Story</title>
   <meta name="description" content="Analyze audio recordings to identify whether a voice is human or AI-generated.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/variables.css">
   <link rel="stylesheet" href="/static/css/main.css">
   <link rel="stylesheet" href="/static/css/components.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script src="/static/vendor/lucide.min.js"></script>
 </head>
 <body>
 
@@ -60,7 +58,7 @@
 
     <!-- Topbar -->
     <div class="topbar">
-      <button class="topbar-menu-btn" onclick="document.getElementById('sidebar').classList.toggle('open')">
+      <button class="topbar-menu-btn" aria-label="Open navigation" onclick="document.getElementById('sidebar').classList.toggle('open')">
         <svg data-lucide="menu"></svg>
       </button>
       <span class="topbar-title" id="page-title">Dashboard</span>
@@ -87,12 +85,14 @@
               <span class="hero-label">AI AUDIO ANALYSIS</span>
               <h1 class="hero-h1">Every Voice Has a Story.</h1>
               <p class="hero-h2">Verify Its Origin.</p>
-              <p class="hero-desc">Analyze audio recordings to identify whether a voice is human or AI-generated.</p>
+              <p class="hero-desc">Analyze speech recordings for signs of AI generation. Results are estimates, not proof of origin.</p>
             </div>
+
+            <div id="analysis-error" class="analysis-error hidden" role="alert"></div>
 
             <!-- Upload card -->
             <div class="upload-card" id="upload-card">
-              <input type="file" id="file-input" accept="audio/*" style="display:none">
+              <input type="file" id="file-input" accept="audio/*,.wav,.mp3,.m4a,.mp4,.ogg,.opus,.flac,.aac,.webm" style="display:none">
 
               <!-- Analyzing overlay -->
               <div id="s-analyzing" class="hidden">
@@ -107,6 +107,7 @@
                   </div>
                   <p class="analyzing-label">Analyzing audio…</p>
                   <p class="analyzing-sub" id="analyzing-name">—</p>
+                  <p id="analyzing-progress" role="status" aria-live="polite">Uploading audio…</p>
                 </div>
               </div>
 
@@ -157,7 +158,7 @@
                         <svg data-lucide="folder-open" style="width:14px;height:14px"></svg>
                         Choose Audio File
                       </div>
-                      <p class="dz-formats">WAV · MP3 · M4A · OGG · FLAC · up to 100 MB</p>
+                      <p class="dz-formats">WAV · MP3 · M4A · OGG · FLAC · up to 100 MiB · First 30 seconds analyzed</p>
                     </label>
                   </div>
 
@@ -192,11 +193,11 @@
 
                   <div id="r-idle">
                     <div class="rec-idle-body">
-                      <button type="button" class="mic-btn" id="btn-start-rec">
+                      <button type="button" class="mic-btn" id="btn-start-rec" aria-label="Start recording">
                         <svg data-lucide="mic" style="width:26px;height:26px"></svg>
                       </button>
                       <p class="rec-hint">Click to start recording</p>
-                      <p class="rec-hint-sub">Uses your device microphone · Max 5 minutes</p>
+                      <p class="rec-hint-sub">Uses your device microphone · Max 30 seconds</p>
                     </div>
                   </div>
 
@@ -254,7 +255,7 @@
               <div class="result-card-top">
                 <div class="result-left">
                   <span class="result-badge" id="res-badge">—</span>
-                  <span class="result-conf" id="res-conf"></span>
+                  <span class="result-conf" id="res-conf" title="Model score, not proof of origin"></span>
                 </div>
                 <button type="button" class="btn-ghost-sm" onclick="dismissResult()">
                   <svg data-lucide="x" style="width:13px;height:13px"></svg>
@@ -304,8 +305,8 @@
 
             <!-- Search + filter -->
             <div class="recent-controls">
-              <input type="text" id="recent-search" class="input-field-sm" placeholder="Search…" autocomplete="off">
-              <select id="recent-filter" class="input-field-sm" style="width:auto;cursor:pointer">
+              <input type="text" aria-label="Search recent analyses" id="recent-search" class="input-field-sm" placeholder="Search…" autocomplete="off">
+              <select aria-label="Filter recent analyses" id="recent-filter" class="input-field-sm" style="width:auto;cursor:pointer">
                 <option value="">All</option>
                 <option value="Human">Human</option>
                 <option value="AI">AI</option>
@@ -328,18 +329,18 @@
         <div class="full-page-body">
           <div class="page-heading">
             <h1>History</h1>
-            <p>All voice detection analyses from your database</p>
+            <p>All analyses saved for this browser session</p>
           </div>
           <div class="toolbar">
-            <input type="text" id="history-search" class="input-field" placeholder="Search filename…" autocomplete="off">
-            <select id="history-filter" class="input-field" style="width:auto;cursor:pointer">
+            <input type="text" aria-label="Search history" id="history-search" class="input-field" placeholder="Search filename…" autocomplete="off">
+            <select aria-label="Filter history" id="history-filter" class="input-field" style="width:auto;cursor:pointer">
               <option value="">All results</option>
               <option value="Human">Human</option>
               <option value="AI">AI Generated</option>
               <option value="Music">Music / Beats</option>
               <option value="Low">Low Confidence</option>
             </select>
-            <select id="history-sort" class="input-field" style="width:auto;cursor:pointer">
+            <select aria-label="Sort history" id="history-sort" class="input-field" style="width:auto;cursor:pointer">
               <option value="desc">Newest first</option>
               <option value="asc">Oldest first</option>
             </select>
@@ -355,7 +356,7 @@
                   <th>Filename</th>
                   <th>Date</th>
                   <th>Result</th>
-                  <th>Confidence</th>
+                  <th>Model score</th>
                   <th>Duration</th>
                   <th>Processing</th>
                   <th></th>
@@ -398,7 +399,7 @@
               </div>
             </div>
             <div class="section-card">
-              <div class="section-card-header"><span class="section-card-title">Analyses over time</span></div>
+              <div class="section-card-header"><span class="section-card-title">Analyses over time (UTC)</span></div>
               <div style="padding:8px 20px 20px;height:224px">
                 <canvas id="timeline-chart"></canvas>
               </div>
@@ -420,14 +421,14 @@
               <div class="settings-row">
                 <div class="settings-row-body">
                   <span class="settings-row-label">API Server</span>
-                  <span class="settings-row-desc">Flask — all processing is local, no data leaves your device</span>
+                  <span class="settings-row-desc">Audio is sent to this server for analysis. Uploaded audio is deleted after processing.</span>
                 </div>
-                <code>:5001</code>
+                <code>Same-origin API</code>
               </div>
               <div class="settings-row">
                 <div class="settings-row-body">
                   <span class="settings-row-label">Database</span>
-                  <span class="settings-row-desc">SQLite history database, stored locally</span>
+                  <span class="settings-row-desc">History belongs to this browser session. Clearing cookies loses access to it.</span>
                 </div>
                 <code>data/history.db</code>
               </div>
@@ -436,7 +437,7 @@
                   <span class="settings-row-label">Primary model</span>
                   <span class="settings-row-desc">Fine-tuned Wav2Vec2 deepfake voice detector, cached via HuggingFace</span>
                 </div>
-                <code>~360 MB</code>
+                <code>~1.26 GB weights</code>
               </div>
             </div>
           </div>
@@ -452,7 +453,7 @@
               <div class="settings-row">
                 <div class="settings-row-body">
                   <span class="settings-row-label">Supported formats</span>
-                  <span class="settings-row-desc">WAV · MP3 · M4A · OGG · FLAC · AAC · up to 100 MB</span>
+                  <span class="settings-row-desc">WAV · MP3 · M4A · OGG · FLAC · AAC · up to 100 MiB · First 30 seconds analyzed</span>
                 </div>
               </div>
             </div>
@@ -465,7 +466,7 @@
                   <span class="settings-row-label">AI Voice Detector</span>
                   <span class="settings-row-desc">Every Voice Has a Story. Verify Its Origin.</span>
                 </div>
-                <code>v2.0</code>
+                <code>v2.1</code>
               </div>
             </div>
           </div>
@@ -476,7 +477,7 @@
   </div><!-- /main -->
 </div><!-- /app-shell -->
 
-<div class="toast-container" id="toast-container"></div>
+<div class="toast-container" id="toast-container" role="status" aria-live="polite"></div>
 
 <script src="/static/js/api.js"></script>
 <script src="/static/js/app.js"></script>

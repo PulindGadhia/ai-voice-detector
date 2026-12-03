@@ -1,12 +1,17 @@
+# This neural model needs more memory than Render's free 512 MB service.
+# Deploying this Blueprint provisions paid compute and storage.
 services:
   - type: web
     name: ai-voice-detector
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: free
+    plan: 2c-4g
+    numInstances: 1
     envVars:
-      - key: DEBUG
-        value: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: SECRET_KEY
+        generateValue: true
     disk:
       name: ai-voice-data
       mountPath: /app/data

@@ -2,7 +2,6 @@
    AI Voice Detector — Design Tokens
    Light + Dark mode via [data-theme="dark"] on <html>
    ══════════════════════════════════════════════════════════ */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
 :root {
   /* ── Backgrounds ──────────────────────────────────── */

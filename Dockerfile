@@ -1,35 +1,25 @@
 FROM python:3.11-slim
 
-# Install system dependencies for librosa / soundfile / ffmpeg
-RUN apt-get update && apt-get install -y \
-    ffmpeg \
-    libsndfile1 \
-    libsndfile1-dev \
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HF_HOME=/app/models \
+    DATA_DIR=/app/data \
+    TOKENIZERS_PARALLELISM=false \
+    TORCH_NUM_THREADS=2 \
+    OMP_NUM_THREADS=2
+
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
-
-# ── Install CPU-only PyTorch first (saves ~2 GB vs full CUDA build) ──────────
-RUN pip install --no-cache-dir \
-    torch==2.6.0 \
-    --index-url https://download.pytorch.org/whl/cpu
-
-# Install remaining Python deps
+# Keep the CPU wheel; the requirements install recognizes this matching version.
+RUN pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy app source
-COPY . .
-
-# Ensure directories exist
-RUN mkdir -p /app/data /app/uploads /app/models
-
-# ── Pre-download the HuggingFace model into the image ─────────────────────────
-ENV HF_HOME=/app/models
+# Separate model artifacts from UI/source changes to reuse this large build layer.
+COPY detect.py preload_model.py ./
 RUN python preload_model.py
-
-# PORT is injected by Railway/Render; default to 8000 for local Docker runs
+ENV HF_HUB_OFFLINE=1
+COPY . .
+RUN mkdir -p /app/data /app/uploads/audio
 EXPOSE 8000
-
-# Gunicorn with long timeout for CPU-heavy inference
-CMD gunicorn --bind "0.0.0.0:${PORT:-8000}" --timeout 300 --workers 1 app:app
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "app:app"]

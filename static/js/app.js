@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initTheme();
   initRecentControls();
   loadDashboard();
+  resumeAnalysis();
   lucide.createIcons();
 });
 
@@ -41,6 +42,7 @@ function initTheme() {
 function setTheme(t) {
   document.documentElement.setAttribute('data-theme', t);
   localStorage.setItem('avd-theme', t);
+  if (document.getElementById('view-insights')?.classList.contains('active')) loadInsights();
   const icon = document.getElementById('theme-icon');
   if (icon) { icon.setAttribute('data-lucide', t === 'dark' ? 'sun' : 'moon'); lucide.createIcons(); }
 }
@@ -49,6 +51,7 @@ function setTheme(t) {
 const PAGE_TITLES = { dashboard: 'Dashboard', history: 'History', insights: 'Insights', settings: 'Settings' };
 
 function switchView(view) {
+  if (view !== 'dashboard' && mediaRecorder?.state === 'recording') stopRecording();
   document.querySelectorAll('.nav-item[data-view]').forEach(el =>
     el.classList.toggle('active', el.dataset.view === view)
   );
@@ -89,6 +92,7 @@ function showState(state) {
 }
 
 function switchUploadTab(tab) {
+  if (isAnalyzing) return;
   document.querySelectorAll('.upload-tab').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === tab)
   );
@@ -114,6 +118,7 @@ function initUpload() {
   uploadCard?.addEventListener('drop', e => {
     e.preventDefault();
     uploadCard.classList.remove('drag-over');
+    if (isAnalyzing) return;
     switchUploadTab('upload');
     const f = e.dataTransfer?.files?.[0];
     if (f) selectFile(f);
@@ -134,14 +139,15 @@ function initUpload() {
 }
 
 function selectFile(file) {
-  const ALLOWED = ['.wav','.mp3','.m4a','.ogg','.flac','.aac','.webm','.opus'];
+  if (isAnalyzing) return;
+  const ALLOWED = ['.wav','.mp3','.m4a','.ogg','.flac','.aac','.webm','.opus','.mp4'];
   const ext = '.' + file.name.split('.').pop().toLowerCase();
   if (!ALLOWED.includes(ext)) {
     toast(`Unsupported format: ${ext}. Use WAV, MP3, M4A, OGG or FLAC.`, 'error');
     return;
   }
   if (file.size > 100 * 1024 * 1024) {
-    toast('File too large — maximum 100 MB.', 'error');
+    toast('File too large — maximum 100 MiB.', 'error');
     return;
   }
   currentFile = file;
@@ -149,6 +155,7 @@ function selectFile(file) {
   setText('sel-meta', formatBytes(file.size));
   const player = document.getElementById('audio-player');
   if (player) {
+    releasePlayer(player);
     player.src = URL.createObjectURL(file);
     player.onloadedmetadata = () => {
       if (isFinite(player.duration))
@@ -163,7 +170,7 @@ function selectFile(file) {
 function resetUpload() {
   currentFile = null;
   const player = document.getElementById('audio-player');
-  if (player) { player.pause(); player.src = ''; }
+  releasePlayer(player);
   showState('default');
   document.getElementById('result-area')?.classList.add('hidden');
 }
@@ -175,19 +182,21 @@ window.dismissResult = function () {
 async function runAnalysis() {
   if (!currentFile || isAnalyzing) return;
   isAnalyzing = true;
+  showAnalysisError('');
   const btn = document.getElementById('btn-analyze');
   if (btn) { btn.disabled = true; btn.textContent = 'Analyzing…'; }
-  setText('analyzing-name', currentFile.name);
+  const file = currentFile;
+  setText('analyzing-name', file.name);
+  setText('analyzing-progress', 'Uploading audio…');
   showState('analyzing');
   try {
-    const b64  = await toBase64(currentFile);
-    const ext  = '.' + currentFile.name.split('.').pop().toLowerCase();
-    const resp = await API.predict(b64, currentFile.name, ext);
+    const resp = await API.predict(file, file.name, showJobProgress);
     if (!resp.success) throw new Error(resp.error || 'Detection failed');
     displayResult(resp.data);
     loadDashboard();
   } catch (err) {
     showState('selected');
+    showAnalysisError(err.message || 'Analysis failed. Please try again.');
     toast(err.message || 'Analysis failed. Please try again.', 'error');
   } finally {
     isAnalyzing = false;
@@ -214,7 +223,8 @@ function displayResult(data) {
   const metaEl = document.getElementById('result-meta');
   if (metaEl) {
     const fname = data.filename || currentFile?.name || '—';
-    const dur   = data.duration_seconds ? formatDuration(data.duration_seconds) : '—';
+    const seconds = data.metadata?.duration_seconds ?? data.duration_seconds;
+    const dur = seconds ? `${formatDuration(seconds)}${data.metadata?.truncated ? ' (first 30s)' : ''}` : '—';
     const model = data.model_used || '—';
     const procT = data.processing_time_ms ? `${Math.round(data.processing_time_ms)} ms` : '—';
     metaEl.innerHTML = `
@@ -234,7 +244,7 @@ function displayResult(data) {
   showState('default');
   currentFile = null;
   const player = document.getElementById('audio-player');
-  if (player) player.src = '';
+  releasePlayer(player);
   document.getElementById('result-area')?.classList.remove('hidden');
   lucide.createIcons();
 
@@ -338,11 +348,15 @@ function showRecState(state) {
 }
 
 async function startRecording() {
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (isAnalyzing || mediaRecorder?.state === 'recording') return;
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     toast('Your browser does not support microphone recording.', 'error'); return;
   }
+  let stream;
+  const startButton = document.getElementById('btn-start-rec');
+  if (startButton) startButton.disabled = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     const TYPES  = ['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus','audio/mp4','audio/ogg'];
     const mimeType = TYPES.find(t => MediaRecorder.isTypeSupported(t)) || '';
     recChunks = [];
@@ -351,20 +365,24 @@ async function startRecording() {
     mediaRecorder.onstop = handleRecordStop;
     mediaRecorder.start(100);
     recStartTime = Date.now();
+    setText('rec-timer', '0:00');
     showRecState('recording');
     lucide.createIcons();
     recTimerInterval = setInterval(() => {
       const elapsed = Math.floor((Date.now() - recStartTime) / 1000);
       setText('rec-timer', formatDuration(elapsed));
-      if (elapsed >= 300) stopRecording();
+      if (elapsed >= 30) stopRecording();
     }, 1000);
   } catch (err) {
+    stream?.getTracks().forEach(track => track.stop());
     const msgs = {
       NotAllowedError:  'Microphone access denied. Please allow it in your browser.',
       NotFoundError:    'No microphone found. Please connect a microphone.',
       NotReadableError: 'Microphone is in use by another application.',
     };
     toast(msgs[err.name] || `Microphone error: ${err.message}`, 'error');
+  } finally {
+    if (startButton) startButton.disabled = false;
   }
 }
 
@@ -386,7 +404,7 @@ function handleRecordStop() {
   setText('rec-fname', fname);
   setText('rec-meta',  `${formatDuration(duration)} · ${formatBytes(recBlob.size)}`);
   const player = document.getElementById('rec-player');
-  if (player) player.src = URL.createObjectURL(recBlob);
+  if (player) { releasePlayer(player); player.src = URL.createObjectURL(recBlob); }
   showRecState('ready');
   lucide.createIcons();
 }
@@ -394,43 +412,37 @@ function handleRecordStop() {
 function discardRecording() {
   recBlob = null; recChunks = [];
   const player = document.getElementById('rec-player');
-  if (player) { player.pause(); player.src = ''; }
+  releasePlayer(player);
   showRecState('idle');
 }
 
 async function analyzeRecording() {
   if (!recBlob || isAnalyzing) return;
   isAnalyzing = true;
+  showAnalysisError('');
   const fname = document.getElementById('rec-fname')?.textContent || 'recording.webm';
   setText('analyzing-name', fname);
+  setText('analyzing-progress', 'Uploading audio…');
   showState('analyzing');
   try {
-    const b64 = await blobToBase64(recBlob);
-    const ext  = recBlob.type.includes('ogg') ? '.ogg' : recBlob.type.includes('mp4') ? '.mp4' : '.webm';
-    const resp = await API.predict(b64, fname, ext);
+    const resp = await API.predict(recBlob, fname, showJobProgress);
     if (!resp.success) throw new Error(resp.error || 'Detection failed');
     displayResult(resp.data);
     loadDashboard();
-    recBlob = null; recChunks = [];
+    discardRecording();
+    isAnalyzing = false;
     switchUploadTab('upload');
     showRecState('idle');
   } catch (err) {
+    isAnalyzing = false;
     switchUploadTab('record');
     showState('default');
     showRecState('ready');
+    showAnalysisError(err.message || 'Analysis failed. Please try again.');
     toast(err.message || 'Analysis failed. Please try again.', 'error');
   } finally {
     isAnalyzing = false;
   }
-}
-
-function blobToBase64(blob) {
-  return new Promise((res, rej) => {
-    const r = new FileReader();
-    r.onload  = e => res(e.target.result.split(',')[1]);
-    r.onerror = rej;
-    r.readAsDataURL(blob);
-  });
 }
 
 /* ═══ History View ════════════════════════════════ */
@@ -439,7 +451,7 @@ async function loadHistory() {
   if (!tbody) return;
   tbody.innerHTML = `<tr><td colspan="7" class="table-empty">Loading…</td></tr>`;
   try {
-    const res = await API.history(500);
+    const res = await API.allHistory();
     if (!res.success) throw new Error();
     allHistory = res.data;
     renderHistory();
@@ -524,15 +536,16 @@ window.clearHistory = clearHistory;
 /* ═══ Insights ════════════════════════════════════ */
 async function loadInsights() {
   try {
-    const [sr, hr] = await Promise.all([API.stats(), API.history(500)]);
+    const sr = await API.stats();
     if (sr.success) {
       const s = sr.data;
       animNum('ins-total', s.total || 0);
       animNum('ins-human', s.human || 0);
       animNum('ins-ai',    s.ai    || 0);
       buildDonut(s);
+      buildTimeline(s.timeline || []);
     }
-    if (hr.success) buildTimeline(hr.data);
+
   } catch(e) { console.warn('Insights:', e); }
 }
 
@@ -573,13 +586,8 @@ function buildTimeline(records) {
   const bc   = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.07)';
   const br   = dark ? '#525252' : '#d4d4d4';
 
-  if (!records.length) {
-    ctx.parentElement.innerHTML = `<p style="text-align:center;color:var(--text-muted);padding:60px 0;font-size:13px">No data yet</p>`;
-    return;
-  }
-  const g = {};
-  records.forEach(r => { const d = (r.timestamp||'').substring(0,10); if(d) g[d] = (g[d]||0) + 1; });
-  const labels = Object.keys(g).sort().slice(-14);
+  const labels = records.map(row => row.date);
+  const g = Object.fromEntries(records.map(row => [row.date, row.count]));
   lineChart = new Chart(ctx, {
     type: 'bar',
     data: { labels, datasets: [{ label:'Analyses', data: labels.map(d=>g[d]), backgroundColor: bc, borderColor: br, borderWidth:1, borderRadius:3 }] },
@@ -595,14 +603,6 @@ function buildTimeline(records) {
 }
 
 /* ═══ Utilities ═══════════════════════════════════ */
-function toBase64(file) {
-  return new Promise((res, rej) => {
-    const r = new FileReader();
-    r.onload  = e => res(e.target.result.split(',')[1]);
-    r.onerror = rej;
-    r.readAsDataURL(file);
-  });
-}
 function formatBytes(b) {
   if (b < 1024) return `${b} B`;
   if (b < 1048576) return `${(b/1024).toFixed(1)} KB`;
@@ -648,4 +648,42 @@ function toast(msg, type = 'info') {
     el.style.opacity = '0'; el.style.transition = 'opacity .25s';
     setTimeout(() => el.remove(), 300);
   }, 3500);
+}
+
+function releasePlayer(player) {
+  if (!player) return;
+  player.pause();
+  if (player.src?.startsWith('blob:')) URL.revokeObjectURL(player.src);
+  player.removeAttribute('src');
+  player.load();
+}
+function showJobProgress(job) {
+  setText('analyzing-progress', job.status === 'queued' ? 'Waiting for the analyzer…'
+    : job.progress < 15 ? 'Preparing audio and loading the model…'
+    : `Analyzing speech… ${job.progress}%`);
+}
+async function resumeAnalysis() {
+  const jobId = sessionStorage.getItem('avd-pending-job');
+  if (!jobId) return;
+  isAnalyzing = true;
+  showAnalysisError('');
+  showState('analyzing');
+  setText('analyzing-name', 'Resuming your analysis');
+  try {
+    const response = await API.waitForJob(jobId, showJobProgress);
+    displayResult(response.data);
+    loadDashboard();
+  } catch (err) {
+    showState('default');
+    showAnalysisError(err.message);
+    toast(err.message, 'error');
+  } finally { isAnalyzing = false; }
+}
+window.addEventListener('pagehide', stopRecording);
+
+function showAnalysisError(message) {
+  const element = document.getElementById('analysis-error');
+  if (!element) return;
+  element.textContent = message;
+  element.classList.toggle('hidden', !message);
 }
