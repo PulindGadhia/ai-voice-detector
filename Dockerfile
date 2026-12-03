@@ -11,7 +11,7 @@ WORKDIR /app
 
 # ── Install CPU-only PyTorch first (saves ~2 GB vs full CUDA build) ──────────
 RUN pip install --no-cache-dir \
-    torch==2.2.2 \
+    torch==2.6.0 \
     --index-url https://download.pytorch.org/whl/cpu
 
 # Install remaining Python deps
